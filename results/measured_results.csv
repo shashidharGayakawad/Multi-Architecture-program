@@ -1,0 +1,17 @@
+backtests,workers,measured_seconds,speedup_vs_serial,correctness_matches_serial,dataset
+10,1,0.019279,,True,synthetic_seed_2025
+10,2,1.436645,0.01342,True,synthetic_seed_2025
+10,4,1.857797,0.010377,True,synthetic_seed_2025
+10,8,3.6215,0.005324,True,synthetic_seed_2025
+100,1,0.215253,,True,synthetic_seed_2025
+100,2,0.944884,0.227809,True,synthetic_seed_2025
+100,4,2.091009,0.102942,True,synthetic_seed_2025
+100,8,3.57961,0.060133,True,synthetic_seed_2025
+1000,1,2.04152,,True,synthetic_seed_2025
+1000,2,1.960701,1.041219,True,synthetic_seed_2025
+1000,4,2.500533,0.816434,True,synthetic_seed_2025
+1000,8,3.731394,0.54712,True,synthetic_seed_2025
+10000,1,19.431208,,True,synthetic_seed_2025
+10000,2,10.977371,1.770115,True,synthetic_seed_2025
+10000,4,8.949246,2.171268,True,synthetic_seed_2025
+10000,8,8.23574,2.359376,True,synthetic_seed_2025
