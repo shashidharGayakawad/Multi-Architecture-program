@@ -27,6 +27,50 @@ def main():
     analytical = read_rows("analytical_results.csv")
     measured_path = RESULTS / "measured_results.csv"
 
+    # Recreate the four results plots from the original research paper as a single
+    # IEEE-friendly 2x2 figure: elapsed time, worker-count speedup, break-even,
+    # and the paper's assumed memory estimates.
+    fig, axs = plt.subplots(2, 2, figsize=(11, 7.4))
+    ax = axs[0, 0]
+    for p in (1, 2, 4, 8):
+        group = [r for r in analytical if int(r["workers"]) == p]
+        ax.plot([int(r["backtests"]) for r in group], [float(r["estimated_seconds"]) for r in group],
+                marker="o", linewidth=1.8, color=COLORS[p], label=f"p={p}")
+    ax.set(xscale="log", yscale="log", xlabel="Backtests N", ylabel="Elapsed time (s)", title="(a) Estimated execution time")
+    ax.grid(True, which="both", alpha=.22)
+    ax.legend(frameon=False, fontsize=8)
+
+    ax = axs[0, 1]
+    pvals = [1, 2, 4, 8]
+    speedups_at_max = [float(next(r["speedup"] for r in analytical if int(r["backtests"]) == 10_000 and int(r["workers"]) == p)) for p in pvals]
+    amdahl = [1 / ((1 - .9967) + .9967 / p) for p in pvals]
+    ax.plot(pvals, pvals, linestyle="--", color="#777777", label="Ideal linear")
+    ax.plot(pvals, amdahl, marker="s", color="#27ae60", label="Amdahl (f=0.9967)")
+    ax.plot(pvals, speedups_at_max, marker="o", color="#c0392b", label="Parallel model")
+    ax.set(xlabel="Workers p", ylabel="Speedup", title="(b) Speedup at 10,000 backtests", xticks=pvals)
+    ax.grid(True, alpha=.22)
+    ax.legend(frameon=False, fontsize=7)
+
+    ax = axs[1, 0]
+    break_even = {2: 37, 4: 50, 8: 87}
+    for p in (2, 4, 8):
+        group = [r for r in analytical if int(r["workers"]) == p]
+        ax.plot([int(r["backtests"]) for r in group], [float(r["speedup"]) for r in group],
+                marker="o", linewidth=1.8, color=COLORS[p], label=f"p={p}")
+        ax.axvline(break_even[p], color=COLORS[p], linestyle=":", alpha=.45, linewidth=1)
+    ax.axhline(1, color="#555555", linestyle="--", linewidth=1)
+    ax.set(xscale="log", xlabel="Backtests N", ylabel="Speedup vs. serial", title="(c) Speedup and break-even")
+    ax.grid(True, which="both", alpha=.22)
+    ax.legend(frameon=False, fontsize=8)
+
+    ax = axs[1, 1]
+    worker_counts = [1, 2, 4, 8]
+    memory_mb = [120, 300, 480, 840]
+    ax.bar([str(p) for p in worker_counts], memory_mb, color=[COLORS[p] for p in worker_counts], width=.62)
+    ax.set(xlabel="Workers p", ylabel="Estimated memory (MB)", title="(d) Paper's assumed memory estimates")
+    ax.grid(axis="y", alpha=.22)
+    save(fig, "original_paper_results.png")
+
     fig, ax = plt.subplots(figsize=(8.5, 5.2))
     for p in (1, 2, 4, 8):
         group = [r for r in analytical if int(r["workers"]) == p]

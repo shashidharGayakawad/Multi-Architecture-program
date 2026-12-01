@@ -1,0 +1,240 @@
+﻿\documentclass[conference]{IEEEtran}
+
+\usepackage[T1]{fontenc}
+\usepackage{cite}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{url}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric}
+\usepackage{balance}
+
+\hyphenation{back-test-ing multi-core NIFTY}
+
+\begin{document}
+
+\title{Performance and Correctness of Serial and Parallel Backtesting of Moving-Average Strategies on Multicore Systems}
+
+\author{%
+\begin{tabular*}{\textwidth}{@{\extracolsep{\fill}}cc@{}}
+\begin{minipage}[t]{0.45\textwidth}\centering
+\IEEEauthorblockN{Dr. Mallegowda M}
+\IEEEauthorblockA{Department of Computer Science\\
+and Engineering\\
+Ramaiah Institute of Technology\\
+Bangalore, India\\
+mallegowdam@msrit.edu}
+\end{minipage}
+&
+\begin{minipage}[t]{0.45\textwidth}\centering
+\IEEEauthorblockN{Sandesh Huli}
+\IEEEauthorblockA{Department of Computer Science\\
+and Engineering\\
+Ramaiah Institute of Technology\\
+Bangalore, India\\
+1ms23cs163@msrit.edu}
+\end{minipage}\\[1.2ex]
+\begin{minipage}[t]{0.45\textwidth}\centering
+\IEEEauthorblockN{SaiSamarth R Jadhav}
+\IEEEauthorblockA{Department of Computer Science\\
+and Engineering\\
+Ramaiah Institute of Technology\\
+Bangalore, India\\
+1ms23cs160@msrit.edu}
+\end{minipage}
+&
+\begin{minipage}[t]{0.45\textwidth}\centering
+\IEEEauthorblockN{Shashidhar Gayakawad}
+\IEEEauthorblockA{Department of Computer Science\\
+and Engineering\\
+Ramaiah Institute of Technology\\
+Bangalore, India\\
+1ms23cs167@msrit.edu}
+\end{minipage}\\
+\end{tabular*}}
+
+\maketitle
+
+\begin{abstract}
+Backtesting many strategy configurations across a universe of securities is an embarrassingly parallel workload, but process startup and task distribution can outweigh useful work for small jobs. This paper presents an executable serial and process-parallel backtesting project and compares its measured behavior with an analytical model. The strategy is a long-only simple moving-average crossover with next-day position application and a 0.1\% transaction cost on each position change. The workload contains up to 10,000 stock--parameter combinations, each evaluated over 2,470 daily prices. Since the historical NIFTY 50 price file described in the source study was unavailable, the implementation uses seeded synthetic price series for its measured experiment; the paper's assumed-cost model is reported separately. The analytical model estimates speedups of 1.98$\times$, 3.70$\times$, and 6.34$\times$ for two, four, and eight workers, respectively, at 10,000 tasks. A measured run on the available environment achieved 1.77$\times$, 2.17$\times$, and 2.36$\times$, respectively. Serial and parallel strategy returns agreed to a tolerance of $10^{-12}$. Results show that process parallelism is workload-dependent and that modeled speedup should not be presented as measured performance.
+\end{abstract}
+
+\begin{IEEEkeywords}
+algorithmic trading, backtesting, multicore computing, parallel processing, performance modeling, correctness
+\end{IEEEkeywords}
+
+\section{Introduction}
+Backtesting applies a trading rule to historical market observations to estimate how the rule would have behaved. Strategy development commonly evaluates many assets and parameter combinations. These evaluations are largely independent, making them candidates for multicore execution. However, parallel execution has fixed costs: worker initialization, data transfer, scheduling, and result collection. A parallel implementation can therefore be slower than a serial loop when the workload is small.
+
+This project studies a moving-average crossover strategy with a workload modeled on 50 NIFTY 50 constituents, 10 fast windows, and 20 slow windows. The complete grid contains $50\times10\times20=10{,}000$ backtests. The source study estimates execution time using assumed per-task costs and an assumed eight-core platform; its values are analytical estimates rather than measurements. We implement the strategy and execution paths, test output equivalence, and measure wall time using deterministic synthetic prices because the original adjusted-close dataset was not supplied.
+
+The contribution is threefold: (1) a reproducible backtest definition that avoids look-ahead bias and includes transaction costs; (2) a serial and process-pool implementation with a numerical correctness comparison; and (3) a side-by-side presentation of the paper's analytical estimates and measured results, with their different data and assumptions stated explicitly.
+
+\section{Related Work}
+Backtesting quality depends on both computational implementation and experimental design. Prior work has discussed strategy evaluation, robustness, and the risk of overfitting historical observations \cite{arian2024,koshiyama2019,nagaria2023}. Data-oriented approaches have also been examined for trading backtesters \cite{mironov2022}. Python provides process-based parallelism for CPU-bound work, although process startup and inter-process communication contribute overhead \cite{pythonmp}. Amdahl's law gives an upper bound on speedup when part of a workload remains serial \cite{amdahl1967}. This project focuses on the execution cost of independent backtests and does not claim strategy profitability or out-of-sample robustness.
+
+\section{Methodology}
+\subsection{Workload and Price Data}
+The target workload has 50 assets and 200 fast/slow parameter pairs per asset. Fast windows are $\{5,10,\ldots,50\}$ days and slow windows are $\{50,60,\ldots,240\}$ days. The full Cartesian product gives 10,000 tasks. The $(50,50)$ pair is retained to match the specified 10-by-20 grid. The paper's smaller experiments use the first $N$ tasks of the deterministic grid for $N\in\{10,100,1{,}000,10{,}000\}$.
+
+Each series has 2,470 daily observations, approximately the number of trading days in the 2015--2024 interval stated by the source paper. The implementation can read a wide CSV of adjusted close prices, with one asset per column. For the included measured run, each of 50 series was generated as a geometric random walk using a fixed pseudorandom seed (2025), a small asset-dependent drift, and Gaussian daily shocks. This makes the experiment repeatable, but synthetic observations are not a substitute for historical NIFTY data. No claim is made that these generated prices reproduce the market or the returns of the source paper.
+
+\subsection{Trading Rule and Correctness}
+Let $P_{s,t}$ denote the closing price of asset $s$ on day $t$. For fast and slow window lengths $f$ and $l$, the simple moving averages at the close of day $t$ are
+\begin{equation}
+F_{s,t}=\frac{1}{f}\sum_{j=0}^{f-1}P_{s,t-j},\qquad
+L_{s,t}=\frac{1}{l}\sum_{j=0}^{l-1}P_{s,t-j}.
+\end{equation}
+The target position is $q_{s,t}=1$ if $F_{s,t}>L_{s,t}$ and zero otherwise. The position decided at close $t$ is applied to the next daily return $r_{s,t+1}=P_{s,t+1}/P_{s,t}-1$, avoiding use of the close-$t$ signal on a return that occurred before the signal was known. If the position changes, the equity is multiplied by $1-\tau$, where $\tau=0.001$. The daily update is thus
+\begin{equation}
+E_{t+1}=E_t(1-\tau\mathbf{1}[q_t\ne q_{t-1}])(1+q_t r_{t+1}),
+\end{equation}
+with initial cash position $q_{t_0-1}=0$ and initial equity $E_{t_0}=1$. The reported strategy result is $E_T-1$. The cost is charged on both entries and exits, including the initial entry if the first signal is long.
+
+The serial runner computes each task sequentially. The parallel runner distributes the same task tuples to Python worker processes. Prices are initialized once per worker; each task contains only an asset index and two window lengths. For each workload size, the parallel outputs are compared with the serial outputs using absolute and relative tolerances of $10^{-12}$. A mismatch stops the run. This validates output equivalence for the tested inputs; it does not establish that the strategy is profitable or free from all modeling errors.
+
+\subsection{Analytical Performance Model}
+The analytical model follows the assumed parameters in the source study. Let $N$ be the number of tasks, $c=0.006$ s the serial cost per task, $o=0.055$ s the startup cost per worker, $i=0.00002$ s the dispatch cost per task, $p$ the worker count, and $\epsilon_p$ the per-core efficiency. The assumed efficiencies are $\epsilon_2=1.00$, $\epsilon_4=0.95$, and $\epsilon_8=0.85$. Estimated serial and parallel times are
+\begin{align}
+T_1(N)&=Nc,\\
+T_p(N)&=po+\frac{Nc}{p\epsilon_p}+Ni.
+\end{align}
+Speedup and parallel efficiency are $S_p=T_1/T_p$ and $E_p=S_p/p$. The break-even workload is the smallest integer $N$ satisfying $T_p(N)\leq T_1(N)$. Under these inputs, break-even occurs at 37, 50, and 87 tasks for two, four, and eight workers. The source paper reports approximately 86 tasks for eight workers; the one-task difference follows from applying the stated dispatch term and rounding to the first integer satisfying the inequality.
+
+\subsection{Project Flow}
+Fig.~\ref{fig:flow} shows the project execution path. The analytical command generates model tables and plots without running the strategy. The benchmark command loads the selected prices, creates an identical task list for each worker count, executes serial and process-based runs, checks results, and records measured wall times. Keeping the paths separate prevents assumed model values from being confused with hardware observations.
+
+\begin{figure*}[t]
+\centering
+\begin{tikzpicture}[
+  node distance=3mm and 3mm,
+  block/.style={rectangle, rounded corners, draw=black!65, fill=blue!5, align=center, minimum height=8mm, text width=21mm, font=\scriptsize},
+  decision/.style={diamond, aspect=2, draw=black!65, fill=orange!10, align=center, inner sep=1pt, text width=25mm, font=\small},
+  arrow/.style={-{Latex[length=2mm]}, thick, draw=black!70}
+]
+\node[block] (input) {Price input\\historical CSV or seeded synthetic series};
+\node[block, right=of input] (grid) {Build workload\\50 assets $\times$ 10 fast $\times$ 20 slow};
+\node[decision, right=of grid] (path) {Execution path?};
+\node[block, above right=of path] (model) {Analytical model\\startup, compute, dispatch assumptions};
+\node[block, below right=of path] (serial) {Serial execution\\same tasks and strategy};
+\node[block, right=of serial] (parallel) {Process-pool execution\\2, 4, or 8 workers};
+\node[block, right=of parallel] (verify) {Compare returns\\tolerance $10^{-12}$};
+\node[block, right=of verify] (report) {Write CSV results\\and plots};
+\draw[arrow] (input) -- (grid);
+\draw[arrow] (grid) -- (path);
+\draw[arrow] (path) -- node[above, sloped, font=\scriptsize]{model} (model);
+\draw[arrow] (path) -- node[below, sloped, font=\scriptsize]{benchmark} (serial);
+\draw[arrow] (serial) -- (parallel);
+\draw[arrow] (parallel) -- (verify);
+\draw[arrow] (verify) -- (report);
+\draw[arrow] (model.east) -| (report.north);
+\end{tikzpicture}
+\caption{Project flow for analytical estimates and measured serial/parallel runs.}
+\label{fig:flow}
+\end{figure*}
+
+\section{Experimental Setup}
+The implementation is written in Python and uses the standard multiprocessing library. NumPy is not required for the strategy calculation; Matplotlib is used for plots. The benchmark command evaluates $N=10$, 100, 1,000, and 10,000, with 1, 2, 4, and 8 workers. Each recorded timing is a single wall-clock run including worker-pool construction and teardown for parallel configurations. Consequently, small workloads include substantial process overhead. The available result file does not record CPU model, operating-system version, memory use, or repeated-run statistics. The measured results should therefore be interpreted as a run-specific demonstration, not a controlled hardware comparison.
+
+The analytical model uses the paper's assumed eight-core platform parameters and is independent of the measured benchmark. The paper's estimated memory values (120, 300, 480, and 840 MB for 1, 2, 4, and 8 workers) are not measured by this implementation and are not used to infer observed memory consumption.
+
+\section{Results}
+\subsection{Analytical Estimates}
+Table~\ref{tab:model} gives modeled times at the largest workload. The eight-worker estimate is 9.464 s, corresponding to 6.34$\times$ modeled speedup. Fig.~\ref{fig:paperplots} reproduces the four results views from the base paper: execution time by workload, speedup by worker count, speedup and break-even by workload, and estimated memory by worker count. The model predicts that startup dominates the smallest jobs and that useful parallelism increases with $N$.
+
+\begin{table}[t]
+\caption{ANALYTICAL MODEL AT $N=10{,}000$}
+\label{tab:model}
+\centering
+\begin{tabular}{rrrr}
+\toprule
+Workers & Time (s) & Speedup & Efficiency\\
+\midrule
+1 & 60.000 & 1.00$\times$ & 1.000\\
+2 & 30.310 & 1.98$\times$ & 0.990\\
+4 & 16.209 & 3.70$\times$ & 0.925\\
+8 & 9.464 & 6.34$\times$ & 0.793\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.92\textwidth]{./results/original_paper_results.png}
+\caption{Results graphs reconstructed from the original paper. Panels (a)--(c) show analytical estimates and (d) shows the paper's estimated memory figures; none of these panels are direct memory measurements.}
+\label{fig:paperplots}
+\end{figure*}
+
+\begin{figure*}[t]
+\centering
+\begin{minipage}[t]{0.48\textwidth}\centering
+\includegraphics[width=\linewidth]{./results/analytical_time.png}
+\end{minipage}\hfill
+\begin{minipage}[t]{0.48\textwidth}\centering
+\includegraphics[width=\linewidth]{./results/analytical_speedup.png}
+\end{minipage}
+\caption{Analytical results generated by the project: estimated execution time (left) and speedup by workload size (right). These are model estimates, not measured timings.}
+\label{fig:analytical-project-plots}
+\end{figure*}
+
+\subsection{Measured Execution}
+Table~\ref{tab:measured} reports the latest recorded synthetic-data run. At 10 and 100 tasks, process startup made every parallel configuration slower than the serial runner. At 1,000 tasks, two workers were only marginally faster; four and eight workers were slower. At 10,000 tasks, all process configurations outperformed serial execution, with measured speedups of 1.77$\times$, 2.17$\times$, and 2.36$\times$ for two, four, and eight workers. Fig.~\ref{fig:measplots} shows the measured times and speedups. The measured gains are below the model's 3.70$\times$ and 6.34$\times$ estimates for four and eight workers, consistent with real process and platform costs not represented by the simplified assumed-cost model.
+
+\begin{table}[t]
+\caption{MEASURED SYNTHETIC BENCHMARK AT $N=10{,}000$}
+\label{tab:measured}
+\centering
+\begin{tabular}{rrrr}
+\toprule
+Workers & Time (s) & Speedup & Correctness\\
+\midrule
+1 & 19.431 & 1.00$\times$ & Pass\\
+2 & 10.977 & 1.77$\times$ & Pass\\
+4 & 8.949 & 2.17$\times$ & Pass\\
+8 & 8.236 & 2.36$\times$ & Pass\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure*}[t]
+\centering
+\begin{minipage}[t]{0.48\textwidth}\centering
+\includegraphics[width=\linewidth]{./results/measured_time.png}
+\end{minipage}\hfill
+\begin{minipage}[t]{0.48\textwidth}\centering
+\includegraphics[width=\linewidth]{./results/measured_speedup.png}
+\end{minipage}
+\caption{Measured runtime and speedup using deterministic synthetic prices. Timings include process-pool startup and are specific to the recorded environment.}
+\label{fig:measplots}
+\end{figure*}
+
+\subsection{Model-to-Measurement Comparison}
+Fig.~\ref{fig:compare} compares analytical and measured speedup at 10,000 tasks. The two-worker result is close to the analytical estimate, while four- and eight-worker measurements show lower gains. The model assumes that task cost scales evenly with workers after applying the efficiency factor. The implementation also incurs Python process startup, serialization, scheduling, memory pressure, and operating-system contention. The measured workload and data are also not the historical inputs contemplated by the paper. These differences explain why the two result sets should be presented together but not treated as interchangeable.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{./results/model_vs_measured_speedup.png}
+\caption{Analytical and measured speedups at 10,000 backtests. Measured bars use synthetic prices.}
+\label{fig:compare}
+\end{figure}
+
+\section{Discussion and Limitations}
+The experiment illustrates the workload threshold at which process parallelism begins to help. Small jobs cannot amortize worker startup. For larger jobs, distributing independent backtests reduces elapsed time, but adding workers does not deliver the model's ideal linear scaling. In this run, eight workers were faster than four at 10,000 tasks, though the additional gain was modest. These observations are specific to the implementation and environment used.
+
+Several limits affect interpretation. First, the historical NIFTY 50 adjusted-close data described by the source study were not supplied; measured runs use synthetic random walks. Second, each timing is a single run, with no warm-up, repeated trials, confidence intervals, or system-load monitoring. Third, hardware and software configuration was not recorded in the result CSV. Fourth, this work evaluates runtime and numerical consistency, not return quality, risk-adjusted performance, survivorship bias, or out-of-sample strategy robustness. Finally, the analytical per-task cost, startup cost, and efficiency parameters are assumptions. A future evaluation should use the same versioned historical dataset for every run, record platform details, repeat each measurement, summarize distributions, and profile process memory.
+
+\section{Conclusion}
+We implemented a serial and process-parallel moving-average backtester and documented a project flow from price input through execution, correctness comparison, and result reporting. The close-$t$ signal is applied to the return of day $t+1$, and the same transaction-cost rule is used in both modes. With seeded synthetic prices, serial and parallel outputs matched to $10^{-12}$, and the 10,000-task run achieved 1.77$\times$, 2.17$\times$, and 2.36$\times$ speedup with two, four, and eight workers. The analytical model predicts larger gains, emphasizing the need to distinguish modeled performance from measured results. Repeating the experiment with the original historical dataset and recorded hardware is necessary before drawing conclusions about NIFTY 50 backtesting performance.
+
+\balance
+\begin{thebibliography}{00}
+\bibitem{arian2024} H. Arian, D. Norouzi Mobarekeh, and L. Seco, ``Backtest overfitting in the machine learning era: A comparison of out-of-sample testing methods in a synthetic controlled environment,'' \emph{Knowledge-Based Systems}, Art. no. 112477, 2024.
+\bibitem{koshiyama2019} A. Koshiyama, N. Firoozye, and P. Treleaven, ``Generative adversarial networks for financial trading strategies fine-tuning and combination,'' arXiv:1901.01751, 2019.
+\bibitem{nagaria2023} V. Nagaria \emph{et al.}, ``Backtesting and profitability analysis of algorithmic trading strategies,'' in \emph{Proc. IEEE ICAECC}, 2023.
+\bibitem{mironov2022} T. Mironov \emph{et al.}, ``Comparison of object-oriented programming and data-oriented design for implementing trading strategies backtester,'' 2022.
+\bibitem{pythonmp} Python Software Foundation, ``multiprocessing---Process-based parallelism,'' \emph{Python 3 Library Reference}. [Online]. Available: \url{https://docs.python.org/3/library/multiprocessing.html}
+\bibitem{amdahl1967} G. M. Amdahl, ``Validity of the single processor approach to achieving large scale computing capabilities,'' in \emph{Proc. AFIPS Spring Joint Computer Conf.}, 1967, pp. 483--485.
+\end{thebibliography}
+
+\end{document}
